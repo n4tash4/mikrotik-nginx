@@ -1,7 +1,7 @@
 # mikrotik-nginx
 
 nginx and certbot in a [RouterOS container](https://help.mikrotik.com/docs/display/ROS/Container).
-The container terminates TLS for one domain and proxies it to an HTTP backend, such as Home Assistant.
+The container terminates TLS for one or more domains and proxies each to an HTTP or HTTPS backend, such as Home Assistant or a Proxmox cluster.
 certbot gets the certificate from Let's Encrypt with the DNS-01 challenge through Route 53, so issuing a certificate needs no inbound port.
 
 The examples use `ha.example.com`, a container on `10.0.20.2`, and a backend on `http://10.0.1.52:8123`.
@@ -39,8 +39,9 @@ All persistent data is under `/storage/container-data/nginx/`, so a redeploy kee
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `DOMAIN` | Yes | | Domain to serve and certify, for example `ha.example.com`. |
-| `UPSTREAM` | Yes | | Backend URL, for example `http://10.0.1.52:8123`. |
+| `DOMAIN` | One of `DOMAIN`+`UPSTREAM` or `SITES` | | First domain to serve and certify, for example `ha.example.com`. |
+| `UPSTREAM` | With `DOMAIN` | | Backend URL for `DOMAIN`, for example `http://10.0.1.52:8123`. |
+| `SITES` | One of `DOMAIN`+`UPSTREAM` or `SITES` | | More sites: `domain=upstream[,upstream...]`, separated by `;`. Example: `pve.example.com=https://node1.example.com:8006,https://node2.example.com:8006`. See [Multiple sites](#multiple-sites). |
 | `LE_EMAIL` | Yes | | Let's Encrypt account email. Keep it in `rsc/secrets.local.rsc`. |
 | `AWS_ACCESS_KEY_ID` | Yes | | IAM key for `certbot-dns-route53`. Keep it in `rsc/secrets.local.rsc`. |
 | `AWS_SECRET_ACCESS_KEY` | Yes | | IAM secret. Keep it in `rsc/secrets.local.rsc`. |
@@ -210,3 +211,11 @@ Stop all containers before you change it, because the change remounts the partit
 
 `Permission denied (publickey)` with the right key
 : Check `AUTHORIZED_KEYS` in the env list. `nginx.sh` writes the file only at start, and env lists take effect only when you add the container. After you change the variable, remove the container and add it again.
+
+## Multiple sites
+`DOMAIN`/`UPSTREAM` and `SITES` add up. Each domain gets its own certificate and its own `server` block.
+- Several upstreams for one domain become an nginx `upstream` pool with `ip_hash`, so a client sticks to one backend.
+- An `https://` upstream is not verified (`proxy_ssl_verify off`), because a pool of several backends has no single certificate name to check, and many backends, such as a default Proxmox install, use self-signed certificates. The proxy also turns off buffering and the body size limit, and allows 1 hour reads for consoles and uploads.
+- At start, the script skips any upstream host name that does not resolve, and skips a site with no resolvable upstream. nginx resolves names only at start, so restart the container after a backend address changes.
+- Requests for any other host name get no response on port 80, and the TLS handshake is rejected on port 443. This matters when the DNS zone has a wildcard record that points at the router.
+- Each domain needs its own split-DNS entry and Route 53 A record (or a wildcard record).

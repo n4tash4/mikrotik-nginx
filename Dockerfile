@@ -11,7 +11,7 @@ RUN apt-get update && \
 RUN mkdir -p /var/run/sshd
 
 COPY sshd_config /etc/ssh/
-COPY nginx.conf.template default.conf.template /etc/nginx/templates/
+COPY nginx.conf.template /etc/nginx/templates/
 COPY nginx.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/nginx.sh
 
